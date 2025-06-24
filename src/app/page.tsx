@@ -1,5 +1,5 @@
-import { Button, VStack, Flex, Image, Card, Avatar } from "@chakra-ui/react";
-import NorteLogo from "../assets/norte-logo.jpeg";
+import { Avatar, Button, Card, Flex, Image, VStack } from "@chakra-ui/react";
+import Images from "../assets/images";
 
 export default function Home() {
   return (
@@ -13,7 +13,7 @@ export default function Home() {
     >
       <VStack>
         <Image
-          src={NorteLogo.src}
+          src={Images.NorteLogo.src}
           alt="logo"
           borderRadius="50px"
           w={"250px"}
