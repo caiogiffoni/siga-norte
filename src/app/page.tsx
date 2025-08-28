@@ -1,6 +1,5 @@
 import { Avatar, Button, Card, Flex, Image, VStack } from "@chakra-ui/react";
 import Images from "../assets/images";
-import { Grey_Qo } from "next/font/google";
 
 export default function Home() {
   const hardcoded = ["Passagem Aérea", "Hotel", "Carro"];
