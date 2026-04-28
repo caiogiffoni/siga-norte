@@ -4,10 +4,12 @@ import Receipt from "./receipt.svg"
 import Ticket from "./ticket.svg"
 import Travel from "./travel.svg"
 
-export default {
+const Images = {
     NorteLogo,
     FlightTicket,
     Receipt,
     Ticket,
     Travel,
 }
+
+export default Images
