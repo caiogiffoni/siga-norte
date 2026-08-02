@@ -53,8 +53,6 @@ class DocumentBase(BaseModel):
 
 class DocumentCreate(BaseModel):
     label: str
-    filename: str
-    size_bytes: int
     recipient_ids: list[UUID]
 
 
@@ -75,12 +73,3 @@ class DocumentOut(DocumentBase):
     @property
     def users(self) -> list[UserOut]:
         return [recipient.user for recipient in self.recipients]
-
-
-class PresignedUpload(BaseModel):
-    document: DocumentOut
-    upload_url: str
-
-
-class PresignedDownload(BaseModel):
-    download_url: str
