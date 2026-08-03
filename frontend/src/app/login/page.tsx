@@ -1,13 +1,16 @@
 'use client'
 
 import { Box, Button, Flex, Image, Text, VStack } from "@chakra-ui/react";
-import Images from "../../assets/images";
+import Images from "@/assets/images";
 import { Field, Input, Stack } from "@chakra-ui/react";
 import { useForm } from "react-hook-form";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { apiFetch, setToken } from "@/lib/api";
+import { toaster } from "@/components/ui/toaster";
 
 interface FormValues {
-  username: string;
+  email: string;
   password: string;
 }
 
@@ -19,13 +22,44 @@ const inputStyle = {
 };
 
 export default function Login() {
+  const router = useRouter();
+  const [isLoading, setIsLoading] = useState(false);
   const {
     register,
     handleSubmit,
     formState: { errors },
   } = useForm<FormValues>();
 
-  const onSubmit = handleSubmit((data) => console.log(data));
+  const onSubmit = handleSubmit(async (data) => {
+    setIsLoading(true);
+    try {
+      const response = await apiFetch("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+      const { access_token } = await response.json();
+      setToken(access_token);
+
+      const meResponse = await apiFetch("/api/auth/me");
+      const me = await meResponse.json();
+
+      toaster.create({
+        title: "Login realizado",
+        description: `Bem-vindo, ${me.name}!`,
+        type: "success",
+      });
+
+      router.push(me.role === "ADMIN" ? "/admin" : "/client");
+    } catch (error) {
+      toaster.create({
+        title: "Erro no login",
+        description: error instanceof Error ? error.message : "Verifique suas credenciais.",
+        type: "error",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  });
 
   return (
     <Flex
@@ -65,19 +99,20 @@ export default function Login() {
 
           <form onSubmit={onSubmit} style={{ width: "100%" }}>
             <Stack gap="4" w="100%">
-              <Field.Root invalid={!!errors.username}>
+              <Field.Root invalid={!!errors.email}>
                 <Field.Label color="whiteAlpha.700" fontSize="sm" fontWeight="500">
-                  Usuário
+                  E-mail
                 </Field.Label>
                 <Input
-                  {...register("username", { required: "Usuário obrigatório" })}
-                  placeholder="Digite seu usuário"
+                  {...register("email", { required: "E-mail obrigatório" })}
+                  type="email"
+                  placeholder="Digite seu e-mail"
                   style={inputStyle}
                   _placeholder={{ color: "whiteAlpha.300" }}
                   _focus={{ borderColor: "rgba(96,165,250,0.6)", boxShadow: "0 0 0 2px rgba(96,165,250,0.15)" }}
                 />
                 <Field.ErrorText color="red.300" fontSize="xs">
-                  {errors.username?.message}
+                  {errors.email?.message}
                 </Field.ErrorText>
               </Field.Root>
 
@@ -107,6 +142,7 @@ export default function Login() {
                 size="lg"
                 fontWeight="600"
                 mt="2"
+                loading={isLoading}
                 _hover={{ bgColor: "green.500", transform: "translateY(-1px)", boxShadow: "0 8px 20px rgba(22,163,74,0.35)" }}
                 transition="all 0.2s ease"
               >
@@ -114,13 +150,6 @@ export default function Login() {
               </Button>
             </Stack>
           </form>
-
-          <Text color="whiteAlpha.500" fontSize="sm">
-            Não tem conta?{" "}
-            <Link href="/signup" style={{ color: "#4ade80", fontWeight: "600" }}>
-              Cadastre-se
-            </Link>
-          </Text>
         </VStack>
       </Box>
     </Flex>

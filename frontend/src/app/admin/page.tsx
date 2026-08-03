@@ -10,42 +10,47 @@ import {
   HStack,
   IconButton,
   Image,
+  Input,
   SimpleGrid,
+  Stack,
   Table,
   Text,
   VStack,
 } from '@chakra-ui/react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { FaCar, FaHotel, FaPlane } from 'react-icons/fa'
 import { LuArrowLeft, LuTrash2, LuUpload } from 'react-icons/lu'
 import Images from '@/assets/images'
+import { apiFetch, getToken, removeToken } from '@/lib/api'
 import { toaster } from '@/components/ui/toaster'
 
 type Category = 'passagem' | 'hotel' | 'carro'
-
-type UploadedDoc = {
-  file: File
-  url: string
-}
 
 type User = {
   id: string
   name: string
   email: string
+  role: string
   active: boolean
+  created_at: string
+}
+
+type Document = {
+  id: string
+  label: string
+  filename: string
+  size_bytes: number
+  uploaded_at: string
+  expires_at: string
+  users: User[]
 }
 
 const CATEGORIES: { id: Category; label: string; Icon: React.ElementType; color: string }[] = [
   { id: 'passagem', label: 'Passagem Aérea', Icon: FaPlane, color: '#60a5fa' },
   { id: 'hotel', label: 'Hotel', Icon: FaHotel, color: '#a78bfa' },
   { id: 'carro', label: 'Carro', Icon: FaCar, color: '#34d399' },
-]
-
-const INITIAL_USERS: User[] = [
-  { id: '1', name: 'João Silva', email: 'joao.silva@empresa.com', active: true },
-  { id: '2', name: 'Maria Souza', email: 'maria.souza@empresa.com', active: true },
-  { id: '3', name: 'Carlos Oliveira', email: 'carlos.oliveira@empresa.com', active: false },
 ]
 
 const glassCard = {
@@ -56,93 +61,161 @@ const glassCard = {
 }
 
 export default function Admin() {
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS)
+  const router = useRouter()
+  const [users, setUsers] = useState<User[]>([])
+  const [documents, setDocuments] = useState<Document[]>([])
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
-  const [docs, setDocs] = useState<Record<string, Partial<Record<Category, UploadedDoc>>>>({})
+  const [isUploading, setIsUploading] = useState<Record<Category, boolean>>({
+    passagem: false,
+    hotel: false,
+    carro: false,
+  })
+  const [newUser, setNewUser] = useState({ name: '', email: '', password: '' })
+  const [isCreatingUser, setIsCreatingUser] = useState(false)
 
   const selectedUser = useMemo(
     () => users.find((user) => user.id === selectedUserId) ?? null,
     [users, selectedUserId]
   )
 
-  const toggleUser = (id: string) => {
-    setUsers((prev) =>
-      prev.map((user) =>
-        user.id === id ? { ...user, active: !user.active } : user
-      )
-    )
-
-    const user = users.find((u) => u.id === id)
-    const nextActive = !user?.active
-    toaster.create({
-      title: nextActive ? 'Usuário ativado' : 'Usuário desativado',
-      description: `${user?.name} foi ${nextActive ? 'ativado' : 'desativado'}.`,
-      type: nextActive ? 'success' : 'warning',
-    })
-  }
-
-  const handleFileChange = (userId: string, category: Category, file: File | undefined) => {
-    if (!file) return
-
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-    if (!isPdf) {
-      toaster.create({
-        title: 'Arquivo inválido',
-        description: 'Apenas arquivos PDF são permitidos.',
-        type: 'error',
-      })
+  useEffect(() => {
+    if (!getToken()) {
+      router.replace('/login')
       return
     }
 
-    setDocs((prev) => {
-      const userDocs = prev[userId] ?? {}
-      const current = userDocs[category]
-      if (current) {
-        URL.revokeObjectURL(current.url)
-      }
+    const load = async () => {
+      try {
+        const meRes = await apiFetch('/api/auth/me')
+        const me = await meRes.json()
+        if (me.role !== 'ADMIN') {
+          router.replace('/client')
+          return
+        }
 
-      return {
-        ...prev,
-        [userId]: {
-          ...userDocs,
-          [category]: { file, url: URL.createObjectURL(file) },
-        },
-      }
-    })
-
-    toaster.create({
-      title: 'PDF carregado',
-      description: `${file.name} adicionado em ${CATEGORIES.find((c) => c.id === category)?.label}.`,
-      type: 'success',
-    })
-  }
-
-  const removeDoc = (userId: string, category: Category) => {
-    setDocs((prev) => {
-      const userDocs = prev[userId]
-      if (!userDocs) return prev
-
-      const current = userDocs[category]
-      if (current) {
-        URL.revokeObjectURL(current.url)
-      }
-
-      const rest = Object.fromEntries(
-        Object.entries(userDocs).filter(([key]) => key !== category)
-      )
-      return { ...prev, [userId]: rest }
-    })
-  }
-
-  useEffect(() => {
-    return () => {
-      Object.values(docs).forEach((userDocs) => {
-        Object.values(userDocs).forEach((doc) => {
-          if (doc) URL.revokeObjectURL(doc.url)
+        const [usersRes, docsRes] = await Promise.all([
+          apiFetch('/api/admin/users'),
+          apiFetch('/api/admin/documents'),
+        ])
+        setUsers(await usersRes.json())
+        setDocuments(await docsRes.json())
+      } catch (error) {
+        toaster.create({
+          title: 'Erro ao carregar dados',
+          description: error instanceof Error ? error.message : 'Tente novamente.',
+          type: 'error',
         })
+      }
+    }
+
+    load()
+  }, [router])
+
+  const toggleUser = async (id: string) => {
+    const user = users.find((u) => u.id === id)
+    if (!user) return
+
+    try {
+      const res = await apiFetch(`/api/admin/users/${id}/active`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !user.active }),
+      })
+      const updated = await res.json()
+      setUsers((prev) => prev.map((u) => (u.id === id ? updated : u)))
+      toaster.create({
+        title: updated.active ? 'Usuário ativado' : 'Usuário desativado',
+        description: `${updated.name} foi ${updated.active ? 'ativado' : 'desativado'}.`,
+        type: updated.active ? 'success' : 'warning',
+      })
+    } catch (error) {
+      toaster.create({
+        title: 'Erro',
+        description: error instanceof Error ? error.message : 'Não foi possível atualizar o usuário.',
+        type: 'error',
       })
     }
-  }, [docs])
+  }
+
+  const createUser = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newUser.name || !newUser.email || !newUser.password) return
+
+    setIsCreatingUser(true)
+    try {
+      const res = await apiFetch('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({ ...newUser, role: 'USER' }),
+      })
+      const user = await res.json()
+      setUsers((prev) => [user, ...prev])
+      setNewUser({ name: '', email: '', password: '' })
+      toaster.create({ title: 'Usuário criado', description: `${user.name} pode fazer login.`, type: 'success' })
+    } catch (error) {
+      toaster.create({
+        title: 'Erro ao criar usuário',
+        description: error instanceof Error ? error.message : 'Tente novamente.',
+        type: 'error',
+      })
+    } finally {
+      setIsCreatingUser(false)
+    }
+  }
+
+  const handleFileChange = async (category: Category, file: File | undefined) => {
+    if (!file || !selectedUser) return
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+    if (!isPdf) {
+      toaster.create({ title: 'Arquivo inválido', description: 'Apenas PDFs são permitidos.', type: 'error' })
+      return
+    }
+
+    setIsUploading((prev) => ({ ...prev, [category]: true }))
+    try {
+      const formData = new FormData()
+      formData.append('label', CATEGORIES.find((c) => c.id === category)?.label || category)
+      formData.append('recipient_ids', selectedUser.id)
+      formData.append('file', file)
+
+      await apiFetch('/api/admin/documents', { method: 'POST', body: formData })
+
+      const docsRes = await apiFetch('/api/admin/documents')
+      setDocuments(await docsRes.json())
+
+      toaster.create({
+        title: 'PDF enviado',
+        description: `${file.name} foi enviado para ${selectedUser.name}.`,
+        type: 'success',
+      })
+    } catch (error) {
+      toaster.create({
+        title: 'Erro no envio',
+        description: error instanceof Error ? error.message : 'Tente novamente.',
+        type: 'error',
+      })
+    } finally {
+      setIsUploading((prev) => ({ ...prev, [category]: false }))
+    }
+  }
+
+  const deleteDoc = async (docId: string) => {
+    try {
+      await apiFetch(`/api/admin/documents/${docId}`, { method: 'DELETE' })
+      setDocuments((prev) => prev.filter((d) => d.id !== docId))
+      toaster.create({ title: 'Documento removido', type: 'success' })
+    } catch (error) {
+      toaster.create({
+        title: 'Erro ao remover',
+        description: error instanceof Error ? error.message : 'Tente novamente.',
+        type: 'error',
+      })
+    }
+  }
+
+  const logout = () => {
+    removeToken()
+    router.replace('/login')
+  }
 
   return (
     <Box minH="100vh" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 60%, #0f172a 100%)' }}>
@@ -163,20 +236,31 @@ export default function Admin() {
             Siga Norte — Admin
           </Text>
         </HStack>
-        <Button
-          asChild
-          size="sm"
-          borderRadius="10px"
-          style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)', color: 'white' }}
-          _hover={{ background: 'rgba(255,255,255,0.18)' }}
-        >
-          <Link href="/">
-            <HStack gap="2">
-              <LuArrowLeft />
-              <Text>Voltar</Text>
-            </HStack>
-          </Link>
-        </Button>
+        <HStack gap="2">
+          <Button
+            asChild
+            size="sm"
+            borderRadius="10px"
+            style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)', color: 'white' }}
+            _hover={{ background: 'rgba(255,255,255,0.18)' }}
+          >
+            <Link href="/">
+              <HStack gap="2">
+                <LuArrowLeft />
+                <Text>Voltar</Text>
+              </HStack>
+            </Link>
+          </Button>
+          <Button
+            size="sm"
+            borderRadius="10px"
+            style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(255,255,255,0.1)', color: '#fca5a5' }}
+            _hover={{ background: 'rgba(239,68,68,0.25)' }}
+            onClick={logout}
+          >
+            Sair
+          </Button>
+        </HStack>
       </Flex>
 
       <Container maxW="1100px" py="10" px="6">
@@ -204,8 +288,7 @@ export default function Admin() {
                       onClick={() => setSelectedUserId(user.id)}
                       cursor="pointer"
                       style={{
-                        background:
-                          selectedUserId === user.id ? 'rgba(96,165,250,0.12)' : undefined,
+                        background: selectedUserId === user.id ? 'rgba(96,165,250,0.12)' : undefined,
                       }}
                       _hover={{ background: 'rgba(255,255,255,0.04)' }}
                     >
@@ -223,15 +306,11 @@ export default function Admin() {
                             borderRadius="8px"
                             color={user.active ? 'red.200' : 'green.200'}
                             style={{
-                              background: user.active
-                                ? 'rgba(239,68,68,0.15)'
-                                : 'rgba(34,197,94,0.15)',
+                              background: user.active ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)',
                               border: '1px solid rgba(255,255,255,0.1)',
                             }}
                             _hover={{
-                              background: user.active
-                                ? 'rgba(239,68,68,0.25)'
-                                : 'rgba(34,197,94,0.25)',
+                              background: user.active ? 'rgba(239,68,68,0.25)' : 'rgba(34,197,94,0.25)',
                             }}
                             onClick={(e) => {
                               e.stopPropagation()
@@ -244,10 +323,7 @@ export default function Admin() {
                             size="xs"
                             borderRadius="8px"
                             style={{
-                              background:
-                                selectedUserId === user.id
-                                  ? 'rgba(96,165,250,0.25)'
-                                  : 'rgba(255,255,255,0.08)',
+                              background: selectedUserId === user.id ? 'rgba(96,165,250,0.25)' : 'rgba(255,255,255,0.08)',
                               border: '1px solid rgba(255,255,255,0.1)',
                               color: 'white',
                             }}
@@ -268,6 +344,60 @@ export default function Admin() {
             </Box>
           </Box>
 
+          <Box style={glassCard} p="6">
+            <Heading color="white" fontSize="lg" fontWeight="600" mb="4">
+              Novo usuário
+            </Heading>
+            <form onSubmit={createUser}>
+              <Stack direction={{ base: 'column', md: 'row' }} gap="3" align="flex-end">
+                <Input
+                  placeholder="Nome"
+                  value={newUser.name}
+                  onChange={(e) => setNewUser((prev) => ({ ...prev, name: e.target.value }))}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    color: 'white',
+                    borderRadius: '10px',
+                  }}
+                />
+                <Input
+                  type="email"
+                  placeholder="E-mail"
+                  value={newUser.email}
+                  onChange={(e) => setNewUser((prev) => ({ ...prev, email: e.target.value }))}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    color: 'white',
+                    borderRadius: '10px',
+                  }}
+                />
+                <Input
+                  type="password"
+                  placeholder="Senha"
+                  value={newUser.password}
+                  onChange={(e) => setNewUser((prev) => ({ ...prev, password: e.target.value }))}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    color: 'white',
+                    borderRadius: '10px',
+                  }}
+                />
+                <Button
+                  type="submit"
+                  borderRadius="10px"
+                  style={{ background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.3)', color: '#86efac' }}
+                  _hover={{ background: 'rgba(34,197,94,0.25)' }}
+                  loading={isCreatingUser}
+                >
+                  Criar usuário
+                </Button>
+              </Stack>
+            </form>
+          </Box>
+
           {selectedUser ? (
             <Box>
               <Heading color="white" fontSize="xl" fontWeight="600" mb="4">
@@ -275,9 +405,11 @@ export default function Admin() {
               </Heading>
               <SimpleGrid columns={{ base: 1, md: 3 }} gap="5">
                 {CATEGORIES.map(({ id, label, Icon, color }) => {
-                  const userDocs = docs[selectedUser.id] ?? {}
-                  const doc = userDocs[id]
                   const inputId = `file-input-${id}-${selectedUser.id}`
+                  const existing = documents.filter(
+                    (d) =>
+                      d.users.some((u) => u.id === selectedUser.id) && d.label === label
+                  )
 
                   return (
                     <Card.Root key={id} style={glassCard}>
@@ -304,9 +436,7 @@ export default function Admin() {
                             type="file"
                             accept="application/pdf"
                             style={{ display: 'none' }}
-                            onChange={(e) =>
-                              handleFileChange(selectedUser.id, id, e.target.files?.[0])
-                            }
+                            onChange={(e) => handleFileChange(id, e.target.files?.[0])}
                           />
                           <label htmlFor={inputId} style={{ display: 'block', width: '100%' }}>
                             <Button
@@ -314,6 +444,7 @@ export default function Admin() {
                               w="100%"
                               borderRadius="10px"
                               pointerEvents="none"
+                              loading={isUploading[id]}
                               style={{
                                 background: 'rgba(96,165,250,0.15)',
                                 border: '1px solid rgba(96,165,250,0.3)',
@@ -329,63 +460,41 @@ export default function Admin() {
                           </label>
                         </Box>
 
-                        {doc ? (
-                          <Box
-                            borderRadius="12px"
-                            overflow="hidden"
-                            style={{ border: '1px solid rgba(255,255,255,0.1)' }}
-                          >
-                            <object
-                              data={doc.url}
-                              type="application/pdf"
-                              width="100%"
-                              height="200px"
-                            >
-                              <Text color="whiteAlpha.600" fontSize="sm" p="3">
-                                <a href={doc.url} style={{ color: '#60a5fa' }} target="_blank" rel="noreferrer">
-                                  Abrir PDF
-                                </a>
-                              </Text>
-                            </object>
-                          </Box>
-                        ) : (
-                          <Flex
-                            h="100px"
-                            align="center"
-                            justify="center"
-                            borderRadius="12px"
-                            style={{
-                              background: 'rgba(255,255,255,0.03)',
-                              border: '1px dashed rgba(255,255,255,0.15)',
-                            }}
-                          >
+                        <VStack gap="2" align="stretch">
+                          {existing.length === 0 ? (
                             <Text color="whiteAlpha.500" fontSize="sm">
                               Nenhum PDF enviado
                             </Text>
-                          </Flex>
-                        )}
-
-                        {doc && (
-                          <HStack justify="space-between" align="center">
-                            <Text color="whiteAlpha.700" fontSize="xs" truncate>
-                              {doc.file.name}
-                            </Text>
-                            <IconButton
-                              size="xs"
-                              borderRadius="8px"
-                              aria-label="Remover PDF"
-                              style={{
-                                background: 'rgba(239,68,68,0.15)',
-                                border: '1px solid rgba(255,255,255,0.1)',
-                                color: '#fca5a5',
-                              }}
-                              _hover={{ background: 'rgba(239,68,68,0.25)' }}
-                              onClick={() => removeDoc(selectedUser.id, id)}
-                            >
-                              <LuTrash2 />
-                            </IconButton>
-                          </HStack>
-                        )}
+                          ) : (
+                            existing.map((doc) => (
+                              <HStack
+                                key={doc.id}
+                                justify="space-between"
+                                p="2"
+                                borderRadius="10px"
+                                style={{ background: 'rgba(255,255,255,0.04)' }}
+                              >
+                                <Text color="whiteAlpha.800" fontSize="sm" truncate>
+                                  {doc.filename}
+                                </Text>
+                                <IconButton
+                                  size="xs"
+                                  borderRadius="8px"
+                                  aria-label="Remover PDF"
+                                  style={{
+                                    background: 'rgba(239,68,68,0.15)',
+                                    border: '1px solid rgba(255,255,255,0.1)',
+                                    color: '#fca5a5',
+                                  }}
+                                  _hover={{ background: 'rgba(239,68,68,0.25)' }}
+                                  onClick={() => deleteDoc(doc.id)}
+                                >
+                                  <LuTrash2 />
+                                </IconButton>
+                              </HStack>
+                            ))
+                          )}
+                        </VStack>
                       </Card.Body>
                     </Card.Root>
                   )
@@ -394,14 +503,11 @@ export default function Admin() {
             </Box>
           ) : (
             <Flex
-              h="150px"
+              h="100px"
               align="center"
               justify="center"
               borderRadius="18px"
-              style={{
-                background: 'rgba(255,255,255,0.03)',
-                border: '1px dashed rgba(255,255,255,0.15)',
-              }}
+              style={{ background: 'rgba(255,255,255,0.03)', border: '1px dashed rgba(255,255,255,0.15)' }}
             >
               <Text color="whiteAlpha.500">Selecione um usuário para gerenciar os documentos.</Text>
             </Flex>
