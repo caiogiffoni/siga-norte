@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,17 +11,12 @@ from app.auth import get_current_admin, hash_password
 from app.config import settings
 from app.database import get_db
 from app.models import Document, DocumentRecipient, User, UserRole
-from app.schemas import (
-    DocumentCreate,
-    DocumentOut,
-    PresignedUpload,
-    UserCreate,
-    UserOut,
-    UserToggle,
-)
-from app.storage import delete_object, generate_upload_url
+from app.schemas import DocumentOut, UserCreate, UserOut, UserToggle
+from app.storage import delete_upload, save_upload
 
 router = APIRouter()
+
+MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 
 
 @router.get("/users", response_model=list[UserOut])
@@ -94,45 +89,71 @@ async def list_all_documents(
     return result.scalars().all()
 
 
-@router.post("/documents", response_model=PresignedUpload)
+@router.post("/documents", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
 async def create_document(
-    payload: DocumentCreate,
+    label: str = Form(...),
+    recipient_ids: list[str] = Form(...),
+    file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    # Validate recipients exist and are active.
+    # Validate recipients.
+    try:
+        recipient_uuids = [str(uid) for uid in recipient_ids]
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="recipient_ids must be valid UUIDs",
+        )
+
     result = await db.execute(
-        select(User).where(User.id.in_(payload.recipient_ids), User.active.is_(True))
+        select(User).where(User.id.in_(recipient_uuids), User.active.is_(True))
     )
     active_recipients = {str(user.id): user for user in result.scalars().all()}
 
-    missing = [rid for rid in payload.recipient_ids if str(rid) not in active_recipients]
+    missing = [rid for rid in recipient_uuids if rid not in active_recipients]
     if missing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid or inactive recipient IDs: {missing}",
         )
 
+    # Validate file.
+    if file.content_type != "application/pdf" and not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only PDF files are allowed",
+        )
+
+    content = await file.read()
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds {MAX_FILE_SIZE // (1024 * 1024)} MB limit",
+        )
+
     storage_key = f"docs/{uuid4()}.pdf"
     expires_at = datetime.now(timezone.utc) + timedelta(days=settings.document_ttl_days)
 
     document = Document(
-        label=payload.label,
-        filename=payload.filename,
+        label=label,
+        filename=file.filename or "document.pdf",
         storage_key=storage_key,
         content_type="application/pdf",
-        size_bytes=payload.size_bytes,
+        size_bytes=len(content),
         uploaded_by_id=admin.id,
         expires_at=expires_at,
     )
     db.add(document)
     await db.flush()
 
-    for recipient_id in payload.recipient_ids:
+    for recipient_id in recipient_uuids:
         db.add(DocumentRecipient(document_id=document.id, user_id=recipient_id))
 
     await db.commit()
-    await db.refresh(document)
+
+    # Store the file after the DB row is committed.
+    await save_upload(storage_key, content)
 
     # Eager-load relationships for the response.
     result = await db.execute(
@@ -143,10 +164,7 @@ async def create_document(
             selectinload(Document.uploaded_by),
         )
     )
-    document = result.scalar_one()
-
-    upload_url = generate_upload_url(storage_key)
-    return {"document": document, "upload_url": upload_url}
+    return result.scalar_one()
 
 
 @router.delete("/documents/{document_id}")
@@ -165,11 +183,10 @@ async def delete_document(
     document.deleted_at = datetime.now(timezone.utc)
     await db.commit()
 
-    # Remove the actual file in the background; failures are logged but do not block.
     try:
-        await delete_object(document.storage_key)
+        await delete_upload(document.storage_key)
     except Exception:
-        # In production, replace this with proper logging / alerting.
+        # Log in production; do not block the API response.
         pass
 
     return {"ok": True}

@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth import get_current_admin, get_current_user
+from app.auth import get_current_user
 from app.database import get_db
 from app.models import Document, DocumentRecipient, User, UserRole
-from app.schemas import DocumentOut, PresignedDownload
-from app.storage import generate_download_url
+from app.schemas import DocumentOut
+from app.storage import read_upload
 
 router = APIRouter()
 
@@ -33,7 +34,7 @@ async def list_my_documents(
     return result.scalars().all()
 
 
-@router.get("/{document_id}/download", response_model=PresignedDownload)
+@router.get("/{document_id}/download")
 async def download_document(
     document_id: str,
     current_user: User = Depends(get_current_user),
@@ -48,7 +49,6 @@ async def download_document(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    # Admins can download any document; users only their assigned ones.
     if current_user.role != UserRole.ADMIN:
         recipient_ids = {str(recipient.user_id) for recipient in document.recipients}
         if str(current_user.id) not in recipient_ids:
@@ -57,5 +57,9 @@ async def download_document(
                 detail="You do not have access to this document",
             )
 
-    download_url = generate_download_url(document.storage_key)
-    return {"download_url": download_url}
+    content, content_type = await read_upload(document.storage_key)
+    return StreamingResponse(
+        iter([content]),
+        media_type=content_type,
+        headers={"Content-Disposition": f"inline; filename=\"{document.filename}\""},
+    )
