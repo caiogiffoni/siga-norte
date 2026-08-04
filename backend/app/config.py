@@ -1,7 +1,10 @@
+from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    model_config = ConfigDict(env_file=".env")
+
     database_url: str = "postgresql+asyncpg://siga_norte:siga_norte@localhost:5432/siga_norte"
     secret_key: str = "change-me"
     access_token_expire_minutes: int = 60 * 24  # 1 day
@@ -17,9 +20,6 @@ class Settings(BaseSettings):
 
     admin_email: str = "admin@example.com"
     admin_password: str = "admin123"
-
-    class Config:
-        env_file = ".env"
 
 
 settings = Settings()

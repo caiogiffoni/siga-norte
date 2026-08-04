@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  frontend:
+    name: Frontend lint + build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: make install
+
+      - name: Run ESLint
+        run: make lint
+
+      - name: Build frontend
+        run: make build
+
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: siga_norte
+          POSTGRES_PASSWORD: siga_norte
+          POSTGRES_DB: siga_norte
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://siga_norte:siga_norte@localhost:5432/siga_norte_test
+      SECRET_KEY: github-actions-test-secret-key-at-least-32-bytes-long
+      ADMIN_EMAIL: admin@test.com
+      ADMIN_PASSWORD: admin123
+      DOCUMENT_TTL_DAYS: 365
+      CORS_ORIGINS: http://localhost:3000
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Create Python virtualenv and install backend dependencies
+        run: |
+          cd backend
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+
+      - name: Create test database
+        run: |
+          cd backend
+          .venv/bin/python - <<'PY'
+          import asyncio
+          import asyncpg
+
+          async def main():
+              conn = await asyncpg.connect(
+                  "postgresql://siga_norte:siga_norte@localhost:5432/postgres"
+              )
+              await conn.execute("CREATE DATABASE siga_norte_test;")
+              await conn.close()
+
+          asyncio.run(main())
+          PY
+
+      - name: Run backend tests
+        run: make test

@@ -1,8 +1,10 @@
 # Siga Norte — PDF Wallet
 
+![CI](https://github.com/caiogiffoni/siga-norte/actions/workflows/ci.yml/badge.svg)
+
 A simple corporate travel document wallet. Admins upload PDFs (flight tickets, hotel vouchers, car rentals) and assign them to users. Users can only view and download the documents assigned to them.
 
-> **Status:** MVP. Auth, admin upload, user viewer and local file storage are working. Cloud storage (S3/R2) and TTL cleanup are the next steps.
+> **Status:** MVP. Auth, admin upload, user viewer, local file storage, and backend tests are working. Cloud storage (S3/R2) and TTL cleanup are the next steps.
 
 ---
 
@@ -74,6 +76,9 @@ make backend-dev
 
 # 6. Start the Next.js frontend (terminal 2)
 make dev
+
+# Or start both in a single terminal
+make dev-all
 ```
 
 Open [http://localhost:3000/login](http://localhost:3000/login).
@@ -98,8 +103,10 @@ These are defined in `backend/.env`:
 | `make db-up` | Start the local PostgreSQL container |
 | `make dev` | Start the Next.js dev server |
 | `make backend-dev` | Start the FastAPI dev server |
+| `make dev-all` | Start both dev servers in one terminal |
 | `make build` | Build the frontend for production |
 | `make lint` | Run ESLint on the frontend |
+| `make test` | Run the backend test suite (needs `make db-up`) |
 
 ---
 
@@ -153,3 +160,22 @@ The main items still open are in `plan.md`:
 - Implement the daily TTL cleanup job.
 - Add rate limiting, stronger password rules, and audit logging.
 - Production deployment.
+
+## Tests
+
+Backend tests cover login, role-based access, admin user management, document upload/download, and access control:
+
+```bash
+make db-up   # start PostgreSQL first
+make test
+```
+
+## Continuous Integration
+
+Every push and pull request to `main` runs the full pipeline on GitHub Actions:
+
+- Frontend lint (`make lint`)
+- Frontend production build (`make build`)
+- Backend test suite (`make test`) against a real PostgreSQL service
+
+See `.github/workflows/ci.yml`.

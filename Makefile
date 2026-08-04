@@ -4,7 +4,7 @@
 FRONTEND_DIR := frontend
 BACKEND_DIR := backend
 
-.PHONY: help install dev build start lint backend-install backend-dev db-up
+.PHONY: help install dev dev-all build start lint test backend-install backend-dev db-up
 
 help: ## Show available commands
 	@echo "Siga Norte — available commands:"
@@ -20,7 +20,14 @@ dev: ## Start the Next.js dev server
 	cd $(FRONTEND_DIR) && npm run dev
 
 backend-dev: ## Start the FastAPI dev server
-	cd $(BACKEND_DIR) && .venv/bin/uvicorn main:app --reload --port 8001
+	cd $(BACKEND_DIR) && .venv/bin/uvicorn app.main:app --reload --port 8001
+
+dev-all: ## Start backend and frontend dev servers together
+	@echo "Starting backend on :8001 and frontend on :3000..."
+	@cd $(BACKEND_DIR) && .venv/bin/uvicorn app.main:app --reload --port 8001 & \
+	BACKEND_PID=$$!; \
+	cd $(FRONTEND_DIR) && npm run dev; \
+	kill $$BACKEND_PID 2>/dev/null || true
 
 db-up: ## Start the local PostgreSQL container
 	cd $(BACKEND_DIR) && docker compose up -d
@@ -33,3 +40,6 @@ start: ## Serve the production build
 
 lint: ## Run ESLint
 	cd $(FRONTEND_DIR) && npm run lint
+
+test: ## Run backend tests (requires make db-up)
+	cd $(BACKEND_DIR) && .venv/bin/pytest -v
