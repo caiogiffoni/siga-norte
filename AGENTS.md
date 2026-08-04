@@ -74,8 +74,10 @@ make backend-install    # install backend dependencies in backend/.venv
 make db-up              # start local PostgreSQL container
 make dev                # start Next.js dev server
 make backend-dev        # start FastAPI dev server
+make dev-all            # start both dev servers in one terminal
 make build              # build frontend for production
 make lint               # run ESLint on the frontend
+make test               # run backend pytest suite
 ```
 
 Backend dev server runs on `http://localhost:8001` (port 8000 was already in use on the original machine).
@@ -126,8 +128,9 @@ Backend dev server runs on `http://localhost:8001` (port 8000 was already in use
 
 - `make lint` must pass.
 - `make build` must pass TypeScript and Next.js build.
+- `make test` must pass the backend pytest suite (run `make db-up` first).
+- Pull requests run the same checks automatically via `.github/workflows/ci.yml`.
 - After backend changes, restart `make backend-dev` and smoke-test the affected endpoint with `curl` or the frontend.
-- There is no automated test suite yet.
 
 ## Deployment
 
